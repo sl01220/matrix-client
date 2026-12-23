@@ -1,5 +1,8 @@
 //! What the screens show, what they ask for, and what comes back.
 
+/// The space for people with a CPZ, suggested once. Empty: nothing is suggested.
+pub const CLUB: &str = "#cardputerzero:matrix.org";
+
 #[derive(Clone, Default, PartialEq)]
 pub struct Room { pub id: String, pub name: String, pub dm: bool, pub last: String, pub time: String, pub unread: u32, pub mention: bool, pub open: bool, pub invite: bool }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -33,6 +36,7 @@ pub enum Ev {
     Online(bool),
     Verified(bool),
     Check(Check),
+    InClub,                     // already there: no need to suggest it
     Started(String),            // the chat asked for with Start is there
     Note { title: String, text: String, bad: bool },
 }

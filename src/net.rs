@@ -14,19 +14,22 @@ use matrix_sdk::{
     encryption::{BackupDownloadStrategy, EncryptionSettings, VerificationState, verification::{SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState}},
     ruma::{
         OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, RoomId, RoomOrAliasId, TransactionId, UserId,
-        api::{client::{filter::FilterDefinition, receipt::create_receipt::v3::ReceiptType, sync::sync_events::v3::Filter}, error::ErrorKind},
+        api::{client::{filter::FilterDefinition, receipt::create_receipt::v3::ReceiptType, space::get_hierarchy::v1 as hierarchy, sync::sync_events::v3::Filter}, error::ErrorKind},
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent, key::verification::request::ToDeviceKeyVerificationRequestEvent,
             receipt::ReceiptThread,
             room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation, RoomMessageEventContent},
         },
         push::Action,
+        room::JoinRuleSummary,
     },
 };
 use std::{any::Any, collections::{HashMap, HashSet}, io::Write, os::fd::RawFd, os::unix::fs::{DirBuilderExt, OpenOptionsExt}, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc}, time::Duration};
 use tokio::sync::{Notify, mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel}};
 
 const SHOWN: usize = 150;
+/// The scripted test has a space of its own.
+fn club() -> String { std::env::var("MX_CLUB").unwrap_or_else(|_| CLUB.into()) }
 
 /// Sends news to the screen's thread and wakes it.
 #[derive(Clone)]
@@ -304,10 +307,12 @@ async fn room_name(r: &MxRoom) -> String {
 async fn member(r: &MxRoom, u: &UserId) -> String {
     r.get_member_no_sync(u).await.ok().flatten().map_or_else(|| u.localpart().to_string(), |m| if m.name_ambiguous() { format!("{} {u}", one_line(m.name())) } else { one_line(m.name()) })
 }
+fn is_club(r: &MxRoom) -> bool { let c = club(); !c.is_empty() && (r.canonical_alias().is_some_and(|a| a == c) || r.alt_aliases().iter().any(|a| *a == c)) }
 async fn push_rooms(s: &Arc<S>) {
     let mut v = vec![];
     for r in s.client.rooms() {
         let invite = r.state() == RoomState::Invited;
+        if !invite && r.state() == RoomState::Joined && is_club(&r) { s.out.send(Ev::InClub); }
         if r.is_space() || !invite && r.state() != RoomState::Joined { continue; }
         let mut o = Room { id: r.room_id().to_string(), name: room_name(&r).await, dm: r.is_direct().await.unwrap_or(false), invite, open: !invite && !r.encryption_state().is_encrypted(), ..Default::default() };
         let mut at = r.latest_event_timestamp().map_or(0, |t| u64::from(t.0));
@@ -602,9 +607,39 @@ async fn send(s: Arc<S>, r: MxRoom, txn: OwnedTransactionId) {
 }
 /// A room was joined or made: wait until the server tells us about it, then open it.
 async fn arrive(s: &Arc<S>, id: &RoomId) {
-    let _ = tokio::time::timeout(Duration::from_secs(10), async { while s.client.get_room(id).is_none_or(|r| r.state() != RoomState::Joined) { tokio::time::sleep(Duration::from_millis(100)).await; } }).await;
+    seen(s, id).await;
+    // a space is only a folder: go on to its first room
+    let id = match s.client.get_room(id) {
+        Some(r) if r.is_space() => match enter(s, &r).await { Some(id) => id, None => { push_rooms(s).await; return s.out.note("Joined", "This space has no open rooms yet.", true) } },
+        _ => id.to_owned(),
+    };
     push_rooms(s).await;
     s.out.send(Ev::Started(id.to_string()));
+}
+/// Joining answers at once, but what was joined (a room or a space, its name) comes with the next sync.
+async fn seen(s: &Arc<S>, id: &RoomId) {
+    let _ = tokio::time::timeout(Duration::from_secs(10), async { while s.client.get_room(id).is_none_or(|r| r.state() != RoomState::Joined || r.create_content().is_none()) { tokio::time::sleep(Duration::from_millis(100)).await; } }).await;
+}
+/// Joins the public rooms of the CPZ space, or only the first one of any other. Gives back the first.
+async fn enter(s: &Arc<S>, space: &MxRoom) -> Option<OwnedRoomId> {
+    let mut q = hierarchy::Request::new(space.room_id().to_owned());
+    (q.max_depth, q.limit) = (Some(1u32.into()), Some(20u32.into()));
+    let list = s.client.send(q).await.ok()?.rooms;
+    // which servers know each room: its id alone doesn't say
+    let via: HashMap<_, _> = list.iter().filter(|c| c.summary.room_id == space.room_id()).flat_map(|c| &c.children_state).filter_map(|e| e.deserialize().ok()).map(|e| (e.state_key, e.content.via)).collect();
+    let (mut first, mut left) = (None, if is_club(space) { 10 } else { 1 });
+    for r in list.into_iter().map(|c| c.summary) {
+        if left == 0 { break; }
+        let public = matches!(r.join_rule, JoinRuleSummary::Public | JoinRuleSummary::Restricted(_) | JoinRuleSummary::KnockRestricted(_));
+        if r.room_id == space.room_id() || r.room_type.is_some() || !public { continue; }
+        let joined = s.client.get_room(&r.room_id).is_some_and(|x| x.state() == RoomState::Joined);
+        let ok = joined || s.client.join_room_by_id_or_alias((&*r.room_id).into(), via.get(&r.room_id).map_or(&[], |v| &v[..])).await.is_ok();
+        if !ok { continue; }
+        left -= 1;
+        if first.is_none() { first = Some(r.room_id); }
+    }
+    seen(s, first.as_ref()?).await;
+    first
 }
 async fn start(s: &Arc<S>, name: &str) {
     let r = if name.starts_with('@') {

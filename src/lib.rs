@@ -10,7 +10,8 @@ mod web {
     use crate::{demo::Demo, gfx::*, ui::*};
     use std::cell::RefCell;
     struct S { ui: Ui, demo: Demo, rgba: Vec<u8>, lut: [u16; 512] }
-    thread_local! { static S: RefCell<S> = RefCell::new(S { ui: Ui::new(), demo: Demo::new(), rgba: vec![255; (W * H * 4) as usize], lut: lut565() }); }
+    thread_local! { static S: RefCell<S> = RefCell::new(S { ui: fresh(), demo: Demo::new(), rgba: vec![255; (W * H * 4) as usize], lut: lut565() }); }
+    fn fresh() -> Ui { let mut u = Ui::new(); u.ev(crate::model::Ev::Verified(true)); u }
     /// Below 0x100000 a character, above it a named key.
     #[unsafe(no_mangle)]
     pub extern "C" fn key(k: u32) {
@@ -21,7 +22,7 @@ mod web {
     #[unsafe(no_mangle)]
     pub extern "C" fn step(ms: f32) -> *const u8 {
         S.with_borrow_mut(|s| {
-            if s.ui.quit { (s.ui, s.demo) = (Ui::new(), Demo::new()); }
+            if s.ui.quit { (s.ui, s.demo) = (fresh(), Demo::new()); }
             for a in std::mem::take(&mut s.ui.acts) { for e in s.demo.act(a) { s.ui.ev(e); } }
             for e in s.demo.tick(ms / 1000.0) { s.ui.ev(e); }
             if !s.ui.step(ms / 1000.0) { return std::ptr::null(); }

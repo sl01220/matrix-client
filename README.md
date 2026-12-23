@@ -10,6 +10,9 @@ screen and keyboard. Green phosphor, chipped corners, and it stays out of the wa
 - **Check devices** by comparing seven emoji, or type your recovery key. Old messages open
   too, if your account has a key backup.
 - Chats, rooms and invites; search; write to `@name:server.org`, join `#room:server.org`.
+- Once, on a device that is set up, it asks if you want to join
+  [#cardputerzero:matrix.org](https://matrix.to/#/#cardputerzero:matrix.org), the public space for
+  people with a CardputerZero. *No* is chosen first, and it never asks again.
 - A short ring and a pop-down for new messages. Rooms you muted elsewhere stay quiet here.
 - Your chats open at once, also without a network. What couldn't be sent waits for another try.
 - Chinese, Japanese, Korean, Greek and Cyrillic text. Emoji are shown as words, like `:thumbs up:`.

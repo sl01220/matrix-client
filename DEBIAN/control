@@ -1,5 +1,5 @@
 Package: matrix-client
-Version: 0.1.0
+Version: 0.1.1
 Architecture: arm64
 Maintainer: sl01220 <273751795+sl01220@users.noreply.github.com>
 Depends: pulseaudio-utils, ca-certificates

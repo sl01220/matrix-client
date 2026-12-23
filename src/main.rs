@@ -112,11 +112,11 @@ fn clock() -> String {
 fn settings() -> std::path::PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into())).join(".config")).join("matrix-client/settings")
 }
-fn load(ui: &mut Ui) { if let Ok(s) = std::fs::read_to_string(settings()) { ui.sound_on = !s.contains("sound=off"); } }
+fn load(ui: &mut Ui) { if let Ok(s) = std::fs::read_to_string(settings()) { (ui.sound_on, ui.club_asked) = (!s.contains("sound=off"), s.contains("room=asked")); } }
 fn save_settings(ui: &Ui) {
     let p = settings();
     if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-    let _ = std::fs::write(p, if ui.sound_on { "sound=on\n" } else { "sound=off\n" });
+    let _ = std::fs::write(p, format!("sound={}\n{}", if ui.sound_on { "on" } else { "off" }, if ui.club_asked { "room=asked\n" } else { "" }));
 }
 fn save(ui: &Ui, path: &str) {
     let mut o = format!("P6 {W} {H} 255\n").into_bytes();
@@ -126,6 +126,7 @@ fn save(ui: &Ui, path: &str) {
 }
 fn sim(dir: &str, live: bool) {
     let mut ui = Ui::new();
+    if let Ok(c) = std::env::var("MX_CLUB") { ui.club = c; }
     let mut back = Back::new(!live);
     let mut s = String::new();
     let _ = std::io::stdin().read_to_string(&mut s);
@@ -192,7 +193,7 @@ fn main() {
     ui.clock = clock();
     load(&mut ui);
     let mut back = Back::new(args.first().is_some_and(|a| a == "--demo"));
-    let mut sound = ui.sound_on;
+    let mut saved = (ui.sound_on, ui.club_asked);
     let (mut paused, mut last) = (false, Instant::now());
     let mut name = [0u8; 64];
     // SAFETY: EVIOCGNAME(64) fills our buffer.
@@ -238,7 +239,7 @@ fn main() {
             }
         }
         if paused { continue; }
-        if sound != ui.sound_on { sound = ui.sound_on; save_settings(&ui); }
+        if saved != (ui.sound_on, ui.club_asked) { saved = (ui.sound_on, ui.club_asked); save_settings(&ui); }
         back.turn(&mut ui, gone);
         let now = clock();
         if now != ui.clock { ui.clock = now; ui.touch(); }

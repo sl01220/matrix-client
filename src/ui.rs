@@ -10,7 +10,7 @@ pub enum Key { Up, Down, Left, Right, Enter, Esc, Back, Tab, Char(char) }
 #[repr(u8)]
 pub enum Snd { Move = 0, Open, Back, Ok, Error, Msg }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Connect, Login, Verify, Recover, Rooms, Invite, New, Chat, Menu, Credits, Offline }
+pub enum Page { Connect, Login, Verify, Recover, Rooms, Invite, New, Chat, Menu, Credits, Offline, Club }
 
 /// Critically damped: quick, and never overshoots.
 #[derive(Clone, Copy, Default)]
@@ -53,6 +53,8 @@ pub struct Ui {
     pub quit: bool,
     pub clock: String,
     pub sound_on: bool,
+    pub club: String,       // the space to suggest
+    pub club_asked: bool,   // once is enough
     pub sounds: Vec<Snd>,
     pub acts: Vec<Act>,
     t: f32,
@@ -139,7 +141,7 @@ impl Ui {
         let f = Fonts::load();
         let sym = SYMBOLS.chars().filter(|&c| f.m.has(c)).collect();
         Ui {
-            f, sym, cv: Canvas::new(), old: Canvas::new(), page: Page::Connect, quit: false, clock: "22:41".into(), sound_on: true, sounds: vec![], acts: vec![],
+            f, sym, cv: Canvas::new(), old: Canvas::new(), page: Page::Connect, quit: false, clock: "22:41".into(), sound_on: true, club: CLUB.into(), club_asked: false, sounds: vec![], acts: vec![],
             t: 0.0, since: 0.0, wipe: None, stage: 0, ready: false, online: true, verified: false, me: String::new(),
             rooms: vec![], sel: String::new(), search: None, bar: Spring::at(0.0), scroll: Spring::at(0.0),
             room: Room::default(), chat: vec![], lay: vec![], typing: String::new(), start: false, asked_older: false, input: String::new(), typed: -99.0,
@@ -224,6 +226,7 @@ impl Ui {
                 if matches!(self.check, Check::Changed { .. }) { self.go(Page::Verify, Snd::Error); self.yes = false; return; }
                 if !open && self.check == Check::Asked { self.leave(); self.go(Page::Verify, Snd::Msg); } else if open && let Some(s) = snd { self.play(s); }
             }
+            Ev::InClub => self.club_asked = true,
             Ev::Started(id) => { self.busy = false; self.open(&id); }
             Ev::Note { title, text, bad } => {
                 if self.page == Page::Recover && !bad { self.go(Page::Menu, Snd::Ok); } else { self.play(if bad { Snd::Error } else { Snd::Ok }); }
@@ -268,7 +271,12 @@ impl Ui {
     pub fn next(&self) -> Option<f32> {
         let a = self.toast.is_some().then_some(self.toast_left);
         let b = (self.page == Page::Chat && !self.typing.is_empty()).then_some(0.25);
-        a.into_iter().chain(b).reduce(f32::min).map(|x| x.max(0.0))
+        a.into_iter().chain(b).chain(self.club_due()).reduce(f32::min).map(|x| x.max(0.0))
+    }
+    /// Seconds until the space is suggested: only on a quiet list, when the device is set up.
+    fn club_due(&self) -> Option<f32> {
+        let quiet = self.page == Page::Rooms && self.search.is_none() && self.toast.is_none();
+        (!self.club_asked && !self.club.is_empty() && quiet && self.ready && self.online && self.verified).then_some(1.5 - self.since)
     }
     pub fn touch(&mut self) { self.dirty = true; }
 
@@ -318,7 +326,9 @@ impl Ui {
             Key::Char(' ') => Key::Enter,
             k => k,
         };
-        let choice = self.page == Page::Invite && !self.busy || self.page == Page::Verify && matches!(self.check, Check::Asked | Check::Words(_) | Check::Changed { .. });
+        // it came by itself: a key meant for the list must not answer it
+        if self.page == Page::Club && self.since < 0.5 { return; }
+        let choice = matches!(self.page, Page::Invite | Page::Club) && !self.busy || self.page == Page::Verify && matches!(self.check, Check::Asked | Check::Words(_) | Check::Changed { .. });
         if choice && matches!(k, Key::Left | Key::Right) {
             if self.yes != (k == Key::Right) { self.yes = !self.yes; self.play(Snd::Move); }
             return;
@@ -368,6 +378,12 @@ impl Ui {
             Page::Invite => match k {
                 Key::Enter | Key::Char('8' | 'y') if !self.busy => { self.busy = true; self.acts.push(Act::Accept(self.room.id.clone())); self.play(Snd::Open) }
                 Key::Char('4' | 'n') if !self.busy => { self.acts.push(Act::Decline(self.room.id.clone())); self.home(Snd::Back) }
+                Key::Esc => self.home(Snd::Back),
+                _ => {}
+            },
+            Page::Club => match k {
+                Key::Enter | Key::Char('8' | 'y') if !self.busy => { self.busy = true; let c = self.club.clone(); self.acts.push(Act::Start(c)); self.play(Snd::Open) }
+                Key::Char('4' | 'n') if !self.busy => self.home(Snd::Back),
                 Key::Esc => self.home(Snd::Back),
                 _ => {}
             },
@@ -444,6 +460,11 @@ impl Ui {
             self.toast_left -= dt;
             if self.toast_left <= 0.0 { self.drop.to = HIDDEN; self.toast_left = 9.0; }
             if self.drop.to < 0.0 && !self.drop.moving() { self.toast = None; self.dirty = true; }
+        }
+        if self.club_due().is_some_and(|s| s <= 0.0) {
+            self.club_asked = true;
+            self.go(Page::Club, Snd::Open);
+            self.yes = false;
         }
         std::mem::take(&mut self.dirty) || was || self.moving() || self.page == Page::Chat && !self.typing.is_empty()
     }
@@ -584,6 +605,12 @@ impl Ui {
         let (n, l) = (cut(&self.f.l, &self.room.name, 22), self.room.last.clone());
         let more = if self.busy { "Joining..." } else { "Join it?" };
         self.card(&n, &[&l, more]);
+        self.keys(["no", "", "", "", "join"], if self.yes { 4 } else { 0 });
+    }
+    fn page_club(&mut self) {
+        self.head("CPZ chat", &self.clock.clone());
+        let name = cut(&self.f.s, &self.club, 44);
+        self.card("CARDPUTERZERO", &[&name, "Public chat rooms for people with a CPZ.", if self.busy { "Joining..." } else { "Anyone can read them. I only ask once." }]);
         self.keys(["no", "", "", "", "join"], if self.yes { 4 } else { 0 });
     }
     fn room_rows(&mut self, ink: bool) {
@@ -755,6 +782,7 @@ impl Ui {
             Page::Menu => self.page_menu(),
             Page::Credits => self.page_credits(),
             Page::Invite => self.page_invite(),
+            Page::Club => self.page_club(),
             Page::New => self.page_line("New chat", &["Who do you want to write to?", "A person:  @name:server.org", "A room:    #room:server.org"]),
             Page::Recover => self.page_line("Recovery", &["Type your recovery key or phrase.", "It unlocks your old messages here.", "You find it in the app you signed up with."]),
             Page::Offline => self.page_offline(),
@@ -783,5 +811,48 @@ impl Ui {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn at_home(club: bool, verified: bool) -> Ui {
+        let mut u = Ui::new();
+        u.club = "#cpz:example.org".into();
+        u.ev(Ev::Rooms(vec![Room { id: "!a".into(), name: "a".into(), ..Default::default() }]));
+        if club { u.ev(Ev::InClub); }
+        u.ev(Ev::Ready { me: "@me:example.org".into() });
+        u.ev(Ev::Verified(verified));
+        u
+    }
+    fn run(u: &mut Ui, secs: f32) { for _ in 0..(secs / 0.016) as i32 { u.step(0.016); } }
+    #[test]
+    fn suggests_the_room_once() {
+        let mut u = at_home(false, true);
+        assert!(u.next().is_some_and(|s| s <= 1.5), "wakes up for it");
+        run(&mut u, 2.0);
+        assert!(u.page == Page::Club && u.club_asked);
+        run(&mut u, 0.6);
+        u.key(Key::Enter); // no is chosen first
+        assert!(u.page == Page::Rooms && u.acts.is_empty());
+        run(&mut u, 5.0);
+        assert!(u.page == Page::Rooms);
+    }
+    #[test]
+    fn joins_the_room() {
+        let mut u = at_home(false, true);
+        run(&mut u, 1.7);
+        u.key(Key::Right); // too soon after it appeared
+        assert!(!u.yes);
+        run(&mut u, 0.6);
+        u.key(Key::Right); u.key(Key::Enter); u.key(Key::Enter);
+        assert!(u.acts == [Act::Start("#cpz:example.org".into())]);
+    }
+    #[test]
+    fn stays_quiet() {
+        for (club, verified) in [(true, true), (false, false)] { let mut u = at_home(club, verified); run(&mut u, 5.0); assert!(u.page == Page::Rooms); }
+        let mut u = at_home(false, true); u.club.clear(); run(&mut u, 5.0); assert!(u.page == Page::Rooms);
+        let mut u = at_home(false, true); u.club_asked = true; run(&mut u, 5.0); assert!(u.page == Page::Rooms);
     }
 }
