@@ -1,0 +1,12 @@
+Package: matrix-client
+Version: 0.1.0
+Architecture: arm64
+Maintainer: sl01220 <273751795+sl01220@users.noreply.github.com>
+Depends: pulseaudio-utils, ca-certificates
+Section: APPLaunch
+Priority: optional
+Homepage: https://github.com/sl01220/matrix-client
+Description: Encrypted Matrix chat for the CardputerZero
+ Chat on Matrix from the CardputerZero's own screen and keyboard, with
+ end-to-end encryption, in green phosphor.
+ Runs only while it is open. Works on stock firmware and on Gh0st OS.

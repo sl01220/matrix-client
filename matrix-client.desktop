@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Matrix Client
+Comment=Encrypted Matrix chat
+Exec=/usr/share/APPLaunch/bin/matrix-client
+Icon=share/images/matrix-client.png
+Terminal=false
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=network

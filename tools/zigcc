@@ -1,0 +1,4 @@
+#!/bin/bash
+# zig as the C compiler for the parts written in C (SQLite, AWS-LC): static musl, Cortex-A53.
+a=(); for x in "$@"; do case "$x" in --target=*|-march=*|-mcpu=*) ;; *) a+=("$x");; esac; done
+exec "${ZIG:-zig}" cc -target aarch64-linux-musl -mcpu=cortex_a53 "${a[@]}"

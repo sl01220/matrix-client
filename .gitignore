@@ -1,0 +1,5 @@
+/target/
+/out/
+/web/index.html
+*.new
+/try.sh
